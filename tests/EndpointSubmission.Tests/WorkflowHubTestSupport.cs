@@ -50,6 +50,12 @@ internal sealed class FakeWorkflowHubGateway : IWorkflowHubGateway
             workflowId, $"https://dev.workflowhub.eu/workflows/{workflowId}?version=2", 2, false,
             $"{{\"version\":{n}}}", "", "");
 
+    /// <summary>The current description of each entry. An entry not listed has none.</summary>
+    public Dictionary<int, string> EntryDescriptions { get; } = [];
+
+    /// <summary>Thrown by <see cref="SetDescriptionAsync"/> when set.</summary>
+    public Exception? SetDescriptionFails { get; set; }
+
     /// <summary>Awaited by <see cref="UploadAsync"/> before it records the call, so a test can hold an upload open.</summary>
     public Func<Task>? BeforeUpload { get; set; }
 
@@ -63,6 +69,7 @@ internal sealed class FakeWorkflowHubGateway : IWorkflowHubGateway
     public List<(string BaseUrl, string Token, byte[] Crate, int TeamId, bool MakePublic)> Uploads { get; } = [];
     public List<(string BaseUrl, string Token, int WorkflowId, byte[] Crate)> Versions { get; } = [];
     public List<(string BaseUrl, string Token)> TeamLists { get; } = [];
+    public List<(string BaseUrl, string Token, int WorkflowId, string Description)> DescriptionUpdates { get; } = [];
     public List<(string BaseUrl, string ClientId, string Code, string RedirectUri, string CodeVerifier)> Exchanges { get; } = [];
     public List<(string BaseUrl, string ClientId, string AccessToken)> Revokes { get; } = [];
 
@@ -112,6 +119,23 @@ internal sealed class FakeWorkflowHubGateway : IWorkflowHubGateway
         }
 
         return Task.FromResult(RespondVersion(call, workflowId));
+    }
+
+    public Task<string?> GetDescriptionAsync(string baseUrl, string token, int workflowId, CancellationToken ct)
+    {
+        lock (_recorded) return Task.FromResult(EntryDescriptions.TryGetValue(workflowId, out var text) ? text : null);
+    }
+
+    public Task<string> SetDescriptionAsync(
+        string baseUrl, string token, int workflowId, string description, CancellationToken ct)
+    {
+        if (SetDescriptionFails is { } fails) return Task.FromException<string>(fails);
+        lock (_recorded)
+        {
+            DescriptionUpdates.Add((baseUrl, token, workflowId, description));
+            EntryDescriptions[workflowId] = description;
+        }
+        return Task.FromResult($"{{\"description\":{workflowId}}}");
     }
 
     public Task RevokeAsync(string baseUrl, string clientId, string accessToken, CancellationToken ct)

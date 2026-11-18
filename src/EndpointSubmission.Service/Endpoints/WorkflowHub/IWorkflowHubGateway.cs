@@ -27,6 +27,16 @@ public interface IWorkflowHubGateway
     Task<WorkflowHubUpload> CreateVersionAsync(
         string baseUrl, string accessToken, int workflowId, byte[] crate, CancellationToken ct);
 
+    /// <summary>The entry's current description, null when it has none.</summary>
+    Task<string?> GetDescriptionAsync(string baseUrl, string accessToken, int workflowId, CancellationToken ct);
+
+    /// <summary>
+    /// Replaces the entry's description and returns WorkflowHub's raw answer. The body sent is
+    /// <c>WfHubClient.Protocol.descriptionBody</c>.
+    /// </summary>
+    Task<string> SetDescriptionAsync(
+        string baseUrl, string accessToken, int workflowId, string description, CancellationToken ct);
+
     /// <summary>Ends an access token (RFC 7009).</summary>
     Task RevokeAsync(string baseUrl, string clientId, string accessToken, CancellationToken ct);
 }

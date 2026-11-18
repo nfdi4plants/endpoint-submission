@@ -1,3 +1,4 @@
+using Microsoft.FSharp.Core;
 using WfHubClient;
 
 namespace EndpointSubmission.Service.Endpoints.WorkflowHub;
@@ -35,6 +36,14 @@ public sealed class WfHubGateway : IWorkflowHubGateway
     public async Task<WorkflowHubUpload> CreateVersionAsync(
         string baseUrl, string accessToken, int workflowId, byte[] crate, CancellationToken ct)
         => ToUpload(await Run(() => Client.createVersion(baseUrl, accessToken, workflowId, crate), ct));
+
+    public async Task<string?> GetDescriptionAsync(
+        string baseUrl, string accessToken, int workflowId, CancellationToken ct)
+        => OptionModule.ToObj(await Run(() => Client.getDescription(baseUrl, accessToken, workflowId), ct));
+
+    public Task<string> SetDescriptionAsync(
+        string baseUrl, string accessToken, int workflowId, string description, CancellationToken ct)
+        => Run(() => Client.setDescription(baseUrl, accessToken, workflowId, description), ct);
 
     private static WorkflowHubUpload ToUpload(UploadResult result)
         => new(

@@ -239,14 +239,14 @@ module Client =
             return List.ofSeq teams
         }
 
-    /// The policy PATCH. The body is JSONAPI. The media type must carry no parameters, so the
-    /// content type is set by hand. The caller builds `policyBody`, so it can keep the exact text
-    /// that was sent. Returns the raw body answered.
-    let private patchPolicy (baseUrl: string, accessToken: string, workflowId: int, policyBody: string) =
+    /// A PATCH of an entry, used for its visibility and its description. The body is JSONAPI. The
+    /// media type must carry no parameters, so the content type is set by hand. The caller builds the
+    /// body, so it can keep the exact text that was sent. Returns the raw body answered.
+    let private patchWorkflow (baseUrl: string, accessToken: string, workflowId: int, body: string) =
         task {
             use message = request HttpMethod.Patch baseUrl (WorkflowHubApi.workflowPath workflowId) accessToken
             message.Headers.Accept.Add(MediaTypeWithQualityHeaderValue "application/json")
-            let content = new StringContent(policyBody, Encoding.UTF8)
+            let content = new StringContent(body, Encoding.UTF8)
             content.Headers.ContentType <- MediaTypeHeaderValue "application/vnd.api+json"
             message.Content <- content
             let! response, body = send message
@@ -259,9 +259,24 @@ module Client =
         (baseUrl: string, accessToken: string, workflowId: int, visibility: Visibility)
         : Task<unit> =
         task {
-            let! _ = patchPolicy (baseUrl, accessToken, workflowId, Protocol.policyBody workflowId visibility)
+            let! _ = patchWorkflow (baseUrl, accessToken, workflowId, Protocol.policyBody workflowId visibility)
             ()
         }
+
+    /// The entry's current description, None when it has none.
+    let getDescription (baseUrl: string, accessToken: string, workflowId: int) : Task<string option> =
+        task {
+            let! body = getJson baseUrl (WorkflowHubApi.workflowPath workflowId) accessToken
+            return parsed (Protocol.parseWorkflowDescription body)
+        }
+
+    /// Replaces an entry's description. SEEK copies an entry's attributes to its latest version, so the
+    /// description shows on that version too. The body sent is `Protocol.descriptionBody`. Returns the
+    /// raw body WorkflowHub answered.
+    let setDescription
+        (baseUrl: string, accessToken: string, workflowId: int, description: string)
+        : Task<string> =
+        patchWorkflow (baseUrl, accessToken, workflowId, Protocol.descriptionBody workflowId description)
 
     /// `uploadCrate` with an explicit limit for the crate POST, so tests can wait a short time.
     let internal uploadCrateWithin
@@ -277,7 +292,7 @@ module Client =
             let! policyRawResponse =
                 task {
                     try
-                        return! patchPolicy (baseUrl, accessToken, response.Id, policyRequest)
+                        return! patchWorkflow (baseUrl, accessToken, response.Id, policyRequest)
                     with :? WorkflowHubException as e ->
                         let detail =
                             match e.Error with

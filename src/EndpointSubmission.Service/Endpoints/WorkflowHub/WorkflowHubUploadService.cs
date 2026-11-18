@@ -319,9 +319,11 @@ public class WorkflowHubUploadService(
             await db.SaveChangesAsync(work);
 
             ItemOutcome outcome;
+            int? createdEntry = null;
             try
             {
                 var upload = await gateway.UploadAsync(baseUrl, token, crate, team, makePublic, work);
+                createdEntry = upload.WorkflowId;
 
                 db.SubmissionPayloads.Add(new SubmissionPayload
                 {
@@ -377,6 +379,7 @@ public class WorkflowHubUploadService(
                     });
                 }
 
+                createdEntry = ex.WorkflowId;
                 var url = ex.WorkflowId is { } id ? $"{baseUrl}/workflows/{id}" : baseUrl;
                 attempt.Status = SubmissionStatus.PartiallyFailed;
                 attempt.ErrorSummary = Truncate("The entry was created, but setting its visibility failed: " + detail);
@@ -428,6 +431,7 @@ public class WorkflowHubUploadService(
 
             attempt.FinishedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(work);
+            if (createdEntry is { } entryId) await AddViewerLinkAsync(submissionId, attempt, label, baseUrl, entryId, token, work);
             outcomes.Add(outcome);
         }
 
@@ -543,6 +547,7 @@ public class WorkflowHubUploadService(
 
         var entryText = entry.EntryId.ToString(CultureInfo.InvariantCulture);
         ItemOutcome outcome;
+        var versionAdded = false;
         try
         {
             var upload = await gateway.CreateVersionAsync(baseUrl, token, entry.EntryId, crate, work);
@@ -572,6 +577,7 @@ public class WorkflowHubUploadService(
                     Message = $"Uploaded {label} as version {upload.Version.ToString(CultureInfo.InvariantCulture)} of entry {entryText}."
                 });
                 outcome = ItemOutcome.Succeeded;
+                versionAdded = true;
             }
         }
         catch (WorkflowHubGatewayException ex)
@@ -622,7 +628,64 @@ public class WorkflowHubUploadService(
 
         attempt.FinishedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(work);
+        if (versionAdded) await AddViewerLinkAsync(submissionId, attempt, label, baseUrl, entry.EntryId, token, work);
         return outcome;
+    }
+
+    /// <summary>
+    /// Appends the ARCWebView link to the description of an entry this upload created or added a
+    /// version to. It runs after the upload is recorded and saved, so a failure here never changes
+    /// the item's outcome. The entry's description is read first: text that is already there stays,
+    /// and an entry whose description already links to the viewer is left alone. The PATCH body and
+    /// WorkflowHub's answer are kept on the upload's attempt. A failure is a warning in the activity
+    /// log that names the link, so the user can add it by hand.
+    /// </summary>
+    private async Task AddViewerLinkAsync(
+        Guid submissionId, SubmissionAttempt attempt, string label, string baseUrl, int workflowId,
+        string token, CancellationToken work)
+    {
+        var entryText = workflowId.ToString(CultureInfo.InvariantCulture);
+        string? failure = null;
+        try
+        {
+            var current = await gateway.GetDescriptionAsync(baseUrl, token, workflowId, work);
+            if (ArcWebViewLink.AppendTo(current, baseUrl, workflowId) is not { } description) return;
+
+            db.SubmissionPayloads.Add(new SubmissionPayload
+            {
+                AttemptId = attempt.Id,
+                ObjectKind = "workflowhub-description",
+                Content = Redact(WfHubClient.Protocol.descriptionBody(workflowId, description), token)
+            });
+            AddReceipt(attempt, true, await gateway.SetDescriptionAsync(baseUrl, token, workflowId, description, work), token);
+        }
+        catch (WorkflowHubGatewayException ex)
+        {
+            AddReceipt(attempt, false, string.IsNullOrEmpty(ex.RawBody) ? ex.Detail : ex.RawBody, token);
+            failure = Redact(ex.Detail, token);
+        }
+        catch (Exception ex)
+        {
+            // Only the type name is logged and stored, because the message may quote request details.
+            logger.LogWarning("Adding the ARCWebView link for submission {SubmissionId} failed with {ExceptionType}",
+                submissionId, ex.GetType().Name);
+            failure = "Unexpected failure: " + ex.GetType().Name;
+        }
+
+        if (failure is not null)
+        {
+            db.SubmissionEvents.Add(new SubmissionEvent
+            {
+                SubmissionId = submissionId,
+                Step = "upload.link_failed",
+                Level = SubmissionEventLevel.Warning,
+                Message = Truncate(
+                    $"Adding the ARCWebView link {ArcWebViewLink.For(baseUrl, workflowId)} to the description of entry {entryText} " +
+                    $"for {label} failed. You can add it on WorkflowHub. {failure}")
+            });
+        }
+
+        await db.SaveChangesAsync(work);
     }
 
     private void AddReceipt(SubmissionAttempt attempt, bool success, string content, string token)

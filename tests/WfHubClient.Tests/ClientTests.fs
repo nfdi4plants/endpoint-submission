@@ -215,6 +215,41 @@ let tests =
             let patch = recovery.Requests |> List.exactlyOne
             Expect.stringContains patch.Body "\"no_access\"" "expected the private policy"
 
+        testCase "setDescription PATCHes the entry with the description body and returns the raw answer" <| fun () ->
+            use stub =
+                new StubServer(function
+                    | "PATCH", "/workflows/42" -> 200, uploadBody
+                    | _ -> 404, "")
+
+            let description = "About it\n\n[Open](https://example.org/?id=42)"
+            let answer = Client.setDescription(stub.BaseUrl, token, 42, description).GetAwaiter().GetResult()
+
+            Expect.equal answer uploadBody "the raw answer must be returned verbatim"
+            let patch = stub.Requests |> List.exactlyOne
+            Expect.equal (patch.Method, patch.Path) ("PATCH", "/workflows/42") "wrong request"
+            Expect.equal patch.ContentType (Some "application/vnd.api+json") "wrong content type (no parameters allowed)"
+            Expect.equal patch.Headers.["Authorization"] $"Bearer {token}" "wrong auth header"
+            Expect.equal patch.Body (Protocol.descriptionBody 42 description) "the body must be the protocol's description body"
+
+        testCase "getDescription reads the entry's description, None when WorkflowHub sends null" <| fun () ->
+            let entry (attributes: string) =
+                $"""{{ "data": {{ "id": "42", "type": "workflows", "attributes": {{ {attributes} }} }} }}"""
+
+            for attributes, expected in
+                [ "\"title\": \"T\", \"description\": \"About it\"", Some "About it"
+                  "\"title\": \"T\", \"description\": null", None ] do
+                use stub =
+                    new StubServer(function
+                        | "GET", "/workflows/42" -> 200, entry attributes
+                        | _ -> 404, "")
+
+                let description = Client.getDescription(stub.BaseUrl, token, 42).GetAwaiter().GetResult()
+                Expect.equal description expected $"attributes {attributes}"
+
+                let get = stub.Requests |> List.exactlyOne
+                Expect.equal get.Headers.["Authorization"] $"Bearer {token}" "wrong auth header"
+                Expect.equal get.Headers.["Accept"] "application/json" "JSON GETs must ask for JSON"
+
         testCase "401 and 422 map to Rejected with the JSONAPI detail" <| fun () ->
             for status in [ 401; 422 ] do
                 use stub = new StubServer(fun _ -> status, errorBody status)

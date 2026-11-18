@@ -96,6 +96,12 @@ module Protocol =
         | Ok [] -> Error "the entry lists no team"
         | result -> result
 
+    /// The description of a workflow entry, None when it has none.
+    let parseWorkflowDescription (json: string) : Result<string option, string> =
+        Thoth.Json.Newtonsoft.Decode.fromString
+            (Decode.at [ "data"; "attributes" ] (Decode.optional "description" Decode.string))
+            json
+
     /// The detail for a `Rejected` error: the JSONAPI error messages when the body carries
     /// them, the raw body otherwise.
     let rejectionDetail (body: string) : string =
@@ -117,6 +123,18 @@ module Protocol =
                 "type", Encode.string "workflows"
                 "attributes",
                 Encode.object [ "policy", Encode.object [ "access", Encode.string access ] ]
+            ]
+        ]
+        |> Thoth.Json.Newtonsoft.Encode.toString 0
+
+    /// The JSONAPI body for the PATCH that replaces an entry's description.
+    let descriptionBody (workflowId: int) (description: string) : string =
+        Encode.object [
+            "data",
+            Encode.object [
+                "id", Encode.string (string workflowId)
+                "type", Encode.string "workflows"
+                "attributes", Encode.object [ "description", Encode.string description ]
             ]
         ]
         |> Thoth.Json.Newtonsoft.Encode.toString 0

@@ -87,6 +87,16 @@ let tests =
         testCase "rejection detail falls back to the raw body" <| fun () ->
             Expect.equal (Protocol.rejectionDetail "plain text") "plain text" "expected the raw body"
 
+        testCase "description body carries only the description" <| fun () ->
+            let text = "Line \"one\"\n[link](https://example.org/?a=1&b=2)"
+            use document = System.Text.Json.JsonDocument.Parse(Protocol.descriptionBody 42 text)
+            let data = document.RootElement.GetProperty "data"
+            Expect.equal (data.GetProperty("id").GetString()) "42" "expected the workflow id"
+            Expect.equal (data.GetProperty("type").GetString()) "workflows" "expected the JSONAPI type"
+            let attributes = data.GetProperty "attributes"
+            Expect.equal (attributes.GetProperty("description").GetString()) text "the text must survive JSON encoding"
+            Expect.equal (attributes.EnumerateObject() |> Seq.length) 1 "no other attribute may be sent"
+
         testCase "relative links resolve against the base url" <| fun () ->
             Expect.equal
                 (Protocol.resolveLink "https://dev.workflowhub.eu" "/workflows/42?version=1")

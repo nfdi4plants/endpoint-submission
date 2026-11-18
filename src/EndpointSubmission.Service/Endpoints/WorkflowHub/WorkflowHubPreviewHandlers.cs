@@ -421,6 +421,7 @@ public static class WorkflowHubPreviewHandlers
               <li>One upload takes at most {WorkflowHubUploadHandlers.MaxItemsPerLogin.ToString(CultureInfo.InvariantCulture)} items.</li>
               <li>Data files outside workflows/ that are stored with Git LFS stay pointer files in the crates, which keeps them under WorkflowHub's 100 MB limit. The full files stay in the ARC on the DataHUB.</li>
               <li>WorkflowHub makes a new entry public for a moment before the service switches it to private.</li>
+              <li>After the upload, the service appends a link to ARCWebView to each entry's description and keeps the existing text. ARCWebView cannot show private entries, so the link of a private entry works once the entry is public.</li>
             </ul>
             <div class=""wfh-actions"">
               <button type=""submit"" data-wfh-submit>Continue to WorkflowHub</button>

@@ -158,11 +158,18 @@ public class WorkflowHubUploadServiceTests
         var policy = Assert.Single(payloads, p => p.ObjectKind == "workflowhub-policy");
         Assert.Equal("""{"policy":0}""", policy.Content);
 
-        Assert.Equal(2, payloads.Count);
+        // After the upload, the viewer link is appended to the new entry's description.
+        var link = Assert.Single(payloads, p => p.ObjectKind == "workflowhub-description");
+        Assert.Equal(
+            WfHubClient.Protocol.descriptionBody(41, "[Open in ARCWebView](https://nfdi4plants.github.io/ARCWebView/?workflowhub=41&host=dev.workflowhub.eu)"),
+            link.Content);
+        Assert.Equal(3, payloads.Count);
 
         var receipts = (await db.SubmissionReceipts.Where(r => r.AttemptId == attempts[0].Id).ToListAsync())
             .OrderBy(r => r.ReceivedAt).ToList();
-        Assert.Equal(["""{"raw":0}""", """{"policyResponse":0}"""], receipts.Select(r => r.Content).ToArray());
+        Assert.Equal(
+            ["""{"raw":0}""", """{"policyResponse":0}""", """{"description":41}"""],
+            receipts.Select(r => r.Content).ToArray());
         Assert.All(receipts, r => Assert.True(r.Success));
 
         var accession = await db.Accessions.SingleAsync(a => a.Alias == "workflow/workflows/align");
@@ -221,8 +228,9 @@ public class WorkflowHubUploadServiceTests
         Assert.Equal("99", accession.AccessionNumber);
 
         var receipts = (await db.SubmissionReceipts.ToListAsync()).OrderBy(r => r.ReceivedAt).ToList();
+        // The entry exists, so the viewer link is still appended to its description.
         Assert.Equal(
-            new[] { (true, """{"post":"answer"}"""), (false, "status 500: boom") },
+            new[] { (true, """{"post":"answer"}"""), (false, "status 500: boom"), (true, """{"description":99}""") },
             receipts.Select(r => (r.Success, r.Content)).ToArray());
         Assert.Equal(SubmissionStatus.PartiallyFailed, (await db.SubmissionAttempts.SingleAsync()).Status);
 
@@ -256,7 +264,8 @@ public class WorkflowHubUploadServiceTests
             new[]
             {
                 (true, """{"post":"answer"}"""),
-                (false, """{"errors":[{"detail":"server fault for [REDACTED]"}]}""")
+                (false, """{"errors":[{"detail":"server fault for [REDACTED]"}]}"""),
+                (true, """{"description":99}""")
             },
             receipts.Select(r => (r.Success, r.Content)).ToArray());
         await AssertTokenNotStored(f.Options);
@@ -511,6 +520,10 @@ public class WorkflowHubUploadServiceTests
         return await WorkflowHubEarlierEntries.FindAsync(db, submission, default);
     }
 
+    /// <summary>The description of sandbox entry 41 after an earlier upload added the viewer link.</summary>
+    private const string LinkedDescription =
+        "Aligns reads.\n\n[Open in ARCWebView](https://nfdi4plants.github.io/ARCWebView/?workflowhub=41&host=dev.workflowhub.eu)";
+
     private static WorkflowHubUpload Version(int entryId, int version, string raw = "{}")
         => new(entryId, $"https://dev.workflowhub.eu/workflows/{entryId}?version={version}", version, false, raw, "", "");
 
@@ -649,6 +662,7 @@ public class WorkflowHubUploadServiceTests
         var f = Build();
         AddAccession(f, AddSubmission(f), AlignAlias, "41", "2");
         f.Gateway.RespondVersion = (_, id) => Version(id, 3, """{"version":"raw"}""");
+        f.Gateway.EntryDescriptions[41] = LinkedDescription;
 
         // The visibility is for a new entry only. The version ignores it, and so does the missing team.
         var result = await f.Service.UploadAsync(
@@ -688,6 +702,9 @@ public class WorkflowHubUploadServiceTests
         Assert.True(receipt.Success);
         Assert.Equal("""{"version":"raw"}""", receipt.Content);
 
+        // The entry's description already links to the viewer, so it is left alone.
+        Assert.Empty(f.Gateway.DescriptionUpdates);
+
         var accession = await db.Accessions.SingleAsync(a => a.SubmissionId == f.Submission.Id);
         Assert.Equal(("workflowhub-workflow", AlignAlias, "41", "3"),
             (accession.ObjectKind, accession.Alias, accession.AccessionNumber, accession.SecondaryAccession));
@@ -698,6 +715,60 @@ public class WorkflowHubUploadServiceTests
         Assert.Contains("entry 41", uploaded.Message);
 
         Assert.Equal(SubmissionStatus.Submitted, (await db.Submissions.SingleAsync(s => s.Id == f.Submission.Id)).Status);
+        await AssertTokenNotStored(f.Options);
+    }
+
+    [Fact]
+    public async Task A_new_version_appends_the_viewer_link_and_keeps_the_entry_description()
+    {
+        var f = Build();
+        AddAccession(f, AddSubmission(f), AlignAlias, "41", "2");
+        f.Gateway.RespondVersion = (_, id) => Version(id, 3, """{"version":"raw"}""");
+        f.Gateway.EntryDescriptions[41] = "# Align\n\nAligns reads.\n";
+
+        var result = await f.Service.UploadAsync(f.Submission.Id, [Item(f.Align, shown: 41)], null, Token, default);
+
+        Assert.Equal(1, result.Succeeded);
+        var update = Assert.Single(f.Gateway.DescriptionUpdates);
+        Assert.Equal(("https://dev.workflowhub.eu", Token, 41), (update.BaseUrl, update.Token, update.WorkflowId));
+        Assert.Equal(
+            "# Align\n\nAligns reads.\n\n[Open in ARCWebView](https://nfdi4plants.github.io/ARCWebView/?workflowhub=41&host=dev.workflowhub.eu)",
+            update.Description);
+
+        using var db = f.NewContext();
+        var attempt = await db.SubmissionAttempts.SingleAsync();
+        var link = await db.SubmissionPayloads.SingleAsync(p => p.ObjectKind == "workflowhub-description");
+        Assert.Equal(attempt.Id, link.AttemptId);
+        Assert.Equal(WfHubClient.Protocol.descriptionBody(41, update.Description), link.Content);
+
+        var receipts = (await db.SubmissionReceipts.ToListAsync()).OrderBy(r => r.ReceivedAt).ToList();
+        Assert.Equal(
+            new[] { (true, """{"version":"raw"}"""), (true, """{"description":41}""") },
+            receipts.Select(r => (r.Success, r.Content)).ToArray());
+        await AssertTokenNotStored(f.Options);
+    }
+
+    [Fact]
+    public async Task A_failed_link_step_keeps_the_upload_and_warns_with_the_link()
+    {
+        var f = Build(SubmissionTarget.Production);
+        f.Gateway.SetDescriptionFails = Rejected($"edit not allowed {Token}", """{"errors":[{"detail":"edit not allowed"}]}""");
+
+        var result = await f.Service.UploadAsync(f.Submission.Id, Items((f.Align, true)), TeamId, Token, default);
+
+        Assert.Equal(1, result.Succeeded);
+        using var db = f.NewContext();
+        Assert.Equal(SubmissionStatus.Submitted, (await db.SubmissionAttempts.SingleAsync()).Status);
+        Assert.Equal("41", (await db.Accessions.SingleAsync()).AccessionNumber);
+        Assert.Equal(SubmissionStatus.Submitted, (await db.Submissions.SingleAsync(s => s.Id == f.Submission.Id)).Status);
+
+        var failed = (await db.SubmissionReceipts.ToListAsync()).OrderBy(r => r.ReceivedAt).Last();
+        Assert.False(failed.Success);
+        Assert.Equal("""{"errors":[{"detail":"edit not allowed"}]}""", failed.Content);
+
+        var warning = await db.SubmissionEvents.SingleAsync(e => e.Level == SubmissionEventLevel.Warning);
+        Assert.Equal("upload.link_failed", warning.Step);
+        Assert.Contains("https://nfdi4plants.github.io/ARCWebView/?workflowhub=41", warning.Message);
         await AssertTokenNotStored(f.Options);
     }
 
@@ -817,6 +888,7 @@ public class WorkflowHubUploadServiceTests
         var f = Build();
         AddAccession(f, AddSubmission(f), AlignAlias, "41", "2");
         f.Gateway.RespondVersion = (_, id) => Version(id, 3, $"{{\"version\":3,\"echo\":\"{Token}\"}}");
+        f.Gateway.EntryDescriptions[41] = LinkedDescription;
 
         var result = await f.Service.UploadAsync(f.Submission.Id, [Item(f.Align, shown: 41)], null, Token, default);
 
