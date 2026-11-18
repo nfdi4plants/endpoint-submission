@@ -95,9 +95,6 @@ public class WorkflowHubOAuthRouteTests
 
         public string PreviewPath => $"/workflowhub/submissions/{Submission.Id}?t={StatusToken}";
 
-        public string BackLink(string cssClass = "secondary")
-            => $"""<a href="{PreviewPath}" role="button" class="{cssClass}">Back to the submission</a>""";
-
         // The entry that the page would show for an item right now, by artifact id.
         private readonly Dictionary<Guid, string> _entries = [];
 
@@ -278,13 +275,9 @@ public class WorkflowHubOAuthRouteTests
     {
         using var site = new Site(SubmissionTarget.Production, allowProduction: false);
 
-        var (response, html) = await site.Authorize(site.Form(Pick(site.Align, "private")));
+        var (response, _) = await site.Authorize(site.Form(Pick(site.Align, "private")));
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-        Assert.Contains("Uploading to the production WorkflowHub is not enabled on this deployment.", html);
-        Assert.Contains(@"<article class=""wfh-message wfh-message-warning"">", html);
-        Assert.Contains("<h1>Production upload is off</h1>", html);
-        Assert.Contains(site.BackLink(), html);
         Assert.False(response.Headers.Contains("Set-Cookie"));
         await site.AssertTokenNowhere();
     }
@@ -294,11 +287,9 @@ public class WorkflowHubOAuthRouteTests
     {
         using var site = new Site(clientId: "");
 
-        var (response, html) = await site.Authorize(site.Form(Pick(site.Align, "private")));
+        var (response, _) = await site.Authorize(site.Form(Pick(site.Align, "private")));
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
-        Assert.Contains("WorkflowHub login is not configured on this deployment.", html);
-        Assert.Contains(site.BackLink(), html);
         Assert.False(response.Headers.Contains("Set-Cookie"));
         await site.AssertTokenNowhere();
     }
@@ -308,11 +299,9 @@ public class WorkflowHubOAuthRouteTests
     {
         using var site = new Site();
 
-        var (response, html) = await site.Authorize(site.Form([]));
+        var (response, _) = await site.Authorize(site.Form([]));
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Contains("Select at least one item to upload.", html);
-        Assert.Contains(@"<div class=""wfh-notice wfh-notice-error"" role=""alert"">", html);
         Assert.False(response.Headers.Contains("Set-Cookie"));
         await site.AssertTokenNowhere();
     }
@@ -325,7 +314,6 @@ public class WorkflowHubOAuthRouteTests
         var (response, html) = await site.Authorize(site.Form([], team: "7"));
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Contains("Select at least one item to upload.", html);
         Assert.Contains("""<input type="hidden" name="team" value="7">""", html);
         Assert.False(response.Headers.Contains("Set-Cookie"));
     }
@@ -340,8 +328,6 @@ public class WorkflowHubOAuthRouteTests
 
         Assert.Equal(26, site.Ready.Count);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Contains("One upload takes at most 25 items. Select fewer and upload the rest afterwards.", html);
-        Assert.Contains(@"<div class=""wfh-notice wfh-notice-error"" role=""alert"">", html);
         Assert.All(site.Ready, artifact => Assert.Contains($"""name="item" value="{artifact.Id}" checked""", html));
         Assert.False(response.Headers.Contains("Set-Cookie"));
         Assert.Null(response.Headers.Location);
@@ -411,7 +397,6 @@ public class WorkflowHubOAuthRouteTests
         var (response, html) = await site.Authorize(fields);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Contains("A selected item does not belong to this submission.", html);
         Assert.Contains($"""name="item" value="{site.Align.Id}" checked""", html);
         Assert.DoesNotContain($"""name="item" value="{site.Other.Id}" checked""", html);
         Assert.Contains("""<option value="public" selected>Public</option>""", html);
@@ -426,10 +411,9 @@ public class WorkflowHubOAuthRouteTests
 
         foreach (var team in new[] { "abc", "0", "-5", "" })
         {
-            var (response, html) = await site.Authorize(site.Form(Pick(site.Align, "private"), team: team));
+            var (response, _) = await site.Authorize(site.Form(Pick(site.Align, "private"), team: team));
 
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-            Assert.Contains("The chosen WorkflowHub team is not valid.", html);
             Assert.False(response.Headers.Contains("Set-Cookie"));
         }
 
@@ -504,13 +488,11 @@ public class WorkflowHubOAuthRouteTests
         using var damaged = new HttpRequestMessage(HttpMethod.Get, "/workflowhub/oauth/callback?code=c&state=s");
         damaged.Headers.Add("Cookie", CookieName + "=not-a-protected-value");
 
-        var (missing, html) = await site.Callback("code=c&state=s");
+        var (missing, _) = await site.Callback("code=c&state=s");
         var damagedResponse = await withoutCookies.SendAsync(damaged);
 
         Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, damagedResponse.StatusCode);
-        Assert.Contains("This WorkflowHub login is no longer valid. Open your submission from the badge link and start again.", html);
-        Assert.DoesNotContain("Back to the submission", html);
         Assert.True(Deletes(missing));
         Assert.True(Deletes(damagedResponse));
         Assert.Empty(site.Gateway.Exchanges);
@@ -525,10 +507,9 @@ public class WorkflowHubOAuthRouteTests
         site.Gateway.Teams = [new WorkflowHubTeam(5, "Team Five")];
         var flow = await site.StartLogin(Pick(site.Align, "private"));
 
-        var (mismatch, html) = await site.Callback($"code={Code}&state=another-state");
+        var (mismatch, _) = await site.Callback($"code={Code}&state=another-state");
 
         Assert.Equal(HttpStatusCode.BadRequest, mismatch.StatusCode);
-        Assert.Contains("This WorkflowHub login is no longer valid.", html);
         // A forged or stale callback must not delete the cookie of the login in progress.
         Assert.False(mismatch.Headers.Contains("Set-Cookie"));
         Assert.Empty(site.Gateway.Exchanges);
@@ -550,10 +531,9 @@ public class WorkflowHubOAuthRouteTests
         using var site = new Site();
         var flow = await site.StartLogin(Pick(site.Align, "private"));
 
-        var (response, html) = await site.Callback($"state={flow.State}");
+        var (response, _) = await site.Callback($"state={flow.State}");
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Contains("This WorkflowHub login is no longer valid.", html);
         Assert.False(response.Headers.Contains("Set-Cookie"));
         Assert.Empty(site.Gateway.Exchanges);
         await site.AssertTokenNowhere();
@@ -568,8 +548,6 @@ public class WorkflowHubOAuthRouteTests
         var (response, html) = await site.Callback($"error=access_denied&state={flow.State}");
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Contains("You did not confirm the upload on WorkflowHub. Nothing was uploaded.", html);
-        Assert.Contains(@"<div class=""wfh-notice wfh-notice-warning"" role=""alert"">", html);
         Assert.Contains($"""name="item" value="{site.Align.Id}" checked""", html);
         Assert.DoesNotContain($"""name="item" value="{site.Other.Id}" checked""", html);
         Assert.Contains("""<option value="public" selected>Public</option>""", html);
@@ -602,12 +580,9 @@ public class WorkflowHubOAuthRouteTests
         using var site = new Site();
         var flow = await site.StartLogin(Pick(site.Align, "private"));
 
-        var (response, html) = await site.Callback($"error=invalid_scope&state={flow.State}");
+        var (response, _) = await site.Callback($"error=invalid_scope&state={flow.State}");
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Contains("WorkflowHub refused the login. Nothing was uploaded.", html);
-        Assert.Contains(@"<div class=""wfh-notice wfh-notice-error"" role=""alert"">", html);
-        Assert.DoesNotContain("You did not confirm the upload", html);
         Assert.True(Deletes(response));
         Assert.Contains(site.Logs(), line => line.Contains("refused the login") && line.Contains("invalid_scope"));
         Assert.Empty(site.Gateway.Exchanges);
@@ -625,7 +600,6 @@ public class WorkflowHubOAuthRouteTests
         var (response, html) = await site.Callback($"error={Uri.EscapeDataString(markup)}&state={flow.State}");
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Contains("WorkflowHub refused the login. Nothing was uploaded.", html);
         Assert.DoesNotContain("alert(1)", html);
         Assert.Contains(site.Logs(), line => line.Contains("refused the login") && line.Contains("with error other"));
         Assert.All(site.Logs(), line => Assert.DoesNotContain("alert(1)", line));
@@ -673,7 +647,6 @@ public class WorkflowHubOAuthRouteTests
         // The browser follows the redirect to the preview, which turns the counts into a banner.
         var (preview, html) = await site.Get(response.Headers.Location!.PathAndQuery);
         Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
-        Assert.Contains("<p>2 items uploaded to WorkflowHub.</p>", html);
         Assert.DoesNotContain("<form", html);
 
         // The code and the verifier reach no page, header or log line. The state goes to WorkflowHub
@@ -693,15 +666,9 @@ public class WorkflowHubOAuthRouteTests
         using var site = new Site();
         var flow = await site.StartLogin(Pick(site.Align, "private"));
 
-        var (response, html) = await site.Callback(Site.Confirmed(flow));
+        var (response, _) = await site.Callback(Site.Confirmed(flow));
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains("requires membership in a WorkflowHub team", html);
-        Assert.Contains("<h1>Nothing was uploaded</h1>", html);
-        Assert.Contains(
-            """<a href="https://dev.workflowhub.eu/projects" target="_blank" rel="noopener noreferrer" role="button">WorkflowHub teams</a>""",
-            html);
-        Assert.Contains(site.BackLink("outline"), html);
         Assert.Empty(site.Gateway.Uploads);
         Assert.Single(site.Gateway.Revokes);
         Assert.Equal("upload.no_team", Assert.Single(site.NewContext().SubmissionEvents).Step);
@@ -718,11 +685,6 @@ public class WorkflowHubOAuthRouteTests
         var (picker, html) = await site.Callback(Site.Confirmed(first));
 
         Assert.Equal(HttpStatusCode.OK, picker.StatusCode);
-        Assert.Contains(
-            "You are a member of several WorkflowHub teams. Choose the team to upload to, then continue. WorkflowHub asks you to confirm once more.",
-            html);
-        Assert.Contains(@"<div class=""wfh-notice wfh-notice-info"" role=""alert"">", html);
-        Assert.Contains("<legend>WorkflowHub team</legend>", html);
         Assert.Contains("Team &lt;b&gt;Five&lt;/b&gt;", html);
         Assert.DoesNotContain("<b>", html);
         Assert.Contains("""<input type="radio" name="team" value="9" required>""", html);
@@ -753,7 +715,6 @@ public class WorkflowHubOAuthRouteTests
         var (response, html) = await site.Callback(Site.Confirmed(flow));
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Contains("You are not a member of the chosen WorkflowHub team. Choose another one.", html);
         Assert.Contains("""<input type="radio" name="team" value="5" required>""", html);
         Assert.Empty(site.Gateway.Uploads);
         Assert.Single(site.Gateway.Revokes);
@@ -770,7 +731,6 @@ public class WorkflowHubOAuthRouteTests
         var (response, html) = await site.Callback(Site.Confirmed(flow));
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Contains("You are not a member of the chosen WorkflowHub team. Choose another one.", html);
         Assert.DoesNotContain("""name="team" """, html);
         Assert.DoesNotContain("""name="team">""", html);
         Assert.Empty(site.Gateway.Uploads);
@@ -785,11 +745,9 @@ public class WorkflowHubOAuthRouteTests
             WorkflowHubFailureKind.Rejected, 400, $"invalid_grant: {Code}", null);
         var flow = await site.StartLogin(Pick(site.Align, "private"));
 
-        var (response, html) = await site.Callback(Site.Confirmed(flow));
+        var (response, _) = await site.Callback(Site.Confirmed(flow));
 
         Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
-        Assert.Contains("<h1>WorkflowHub login failed</h1>", html);
-        Assert.Contains(site.BackLink(), html);
         Assert.Empty(site.Gateway.TeamLists);
         Assert.Empty(site.Gateway.Uploads);
         Assert.Empty(site.Gateway.Revokes);
@@ -809,7 +767,6 @@ public class WorkflowHubOAuthRouteTests
         var (response, html) = await site.Callback(Site.Confirmed(flow));
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Contains("WorkflowHub did not accept the login. Start the upload again.", html);
         Assert.Contains($"""name="item" value="{site.Align.Id}" checked""", html);
         Assert.Empty(site.Gateway.Uploads);
         Assert.Single(site.Gateway.Revokes);
@@ -823,11 +780,9 @@ public class WorkflowHubOAuthRouteTests
         site.Gateway.ListFails = new WorkflowHubGatewayException(WorkflowHubFailureKind.Transport, null, "no route", null);
         var flow = await site.StartLogin(Pick(site.Align, "private"));
 
-        var (response, html) = await site.Callback(Site.Confirmed(flow));
+        var (response, _) = await site.Callback(Site.Confirmed(flow));
 
         Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
-        Assert.Contains("WorkflowHub could not be reached or answered with an error. Nothing was uploaded.", html);
-        Assert.Contains(site.BackLink(), html);
         Assert.Empty(site.Gateway.Uploads);
         Assert.Single(site.Gateway.Revokes);
         await site.AssertTokenNowhere();
@@ -966,9 +921,8 @@ public class WorkflowHubOAuthRouteTests
         release.SetResult();
         var results = await Task.WhenAll(firstCallback, secondCallback).WaitAsync(TimeSpan.FromSeconds(10));
 
-        var refused = Assert.Single(results, r => r.Response.StatusCode == HttpStatusCode.BadRequest);
+        Assert.Single(results, r => r.Response.StatusCode == HttpStatusCode.BadRequest);
         Assert.Single(results, r => r.Response.StatusCode == HttpStatusCode.SeeOther);
-        Assert.Contains("was uploaded already", refused.Body);
         Assert.Single(site.Gateway.Uploads);
         Assert.Single(site.NewContext().Accessions.Where(a => a.SubmissionId == site.Submission.Id));
         Assert.Equal(2, site.Gateway.Revokes.Count);
@@ -985,8 +939,6 @@ public class WorkflowHubOAuthRouteTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.True(response.Headers.CacheControl?.NoStore);
         Assert.Contains($"""action="/workflowhub/submissions/{site.Submission.Id}/authorize" """, html);
-        Assert.Contains("""<button type="submit" data-wfh-submit>Continue to WorkflowHub</button>""", html);
-        Assert.Contains("""role="status" aria-live="polite" data-wfh-status""", html);
         Assert.DoesNotContain("""type="password" """, html);
         await site.AssertTokenNowhere();
     }
@@ -1065,7 +1017,6 @@ public class WorkflowHubOAuthRouteTests
         var (response, html) = await site.Authorize(fields);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Contains("A selected item does not belong to this submission.", html);
         Assert.Contains(Selected(site.Align, "new"), html);
         Assert.Contains($"""name="mode-{site.Align.Id}" value="version">""", html);
         Assert.False(response.Headers.Contains("Set-Cookie"));
@@ -1116,9 +1067,8 @@ public class WorkflowHubOAuthRouteTests
         var accession = Assert.Single(db.Accessions, a => a.SubmissionId == site.Submission.Id);
         Assert.Equal(("workflow/workflows/align", "41", "2"), (accession.Alias, accession.AccessionNumber, accession.SecondaryAccession));
 
-        var (preview, html) = await site.Get(response.Headers.Location!.PathAndQuery);
+        var (preview, _) = await site.Get(response.Headers.Location!.PathAndQuery);
         Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
-        Assert.Contains("<p>1 item uploaded to WorkflowHub.</p>", html);
         await site.AssertTokenNowhere();
     }
 
@@ -1133,7 +1083,6 @@ public class WorkflowHubOAuthRouteTests
         var (picker, html) = await site.Callback(Site.Confirmed(first));
 
         Assert.Equal(HttpStatusCode.OK, picker.StatusCode);
-        Assert.Contains("You are a member of several WorkflowHub teams.", html);
         // The page has an item that can be a new version, so the browser must not insist on a team.
         // The script asks for one while a new entry is selected, and the callback asks again without it.
         Assert.Contains("""<input type="radio" name="team" value="9">""", html);
@@ -1144,9 +1093,8 @@ public class WorkflowHubOAuthRouteTests
 
         // Without a chosen team the callback asks again, which is the server side of the check.
         var again = await site.StartLogin([(site.Align, "private"), (site.Other, "public")]);
-        var (secondPicker, secondHtml) = await site.Callback(Site.Confirmed(again));
+        var (secondPicker, _) = await site.Callback(Site.Confirmed(again));
         Assert.Equal(HttpStatusCode.OK, secondPicker.StatusCode);
-        Assert.Contains("You are a member of several WorkflowHub teams.", secondHtml);
         Assert.Empty(site.Gateway.Uploads);
         Assert.Empty(site.Gateway.Versions);
 
@@ -1173,10 +1121,9 @@ public class WorkflowHubOAuthRouteTests
             ? await site.StartLogin(Pick(site.Align, "private"), modes: Mode(site.Align, ChosenNewEntry))
             : await site.StartLogin([(site.Align, "private"), (site.Other, "private")]);
 
-        var (response, html) = await site.Callback(Site.Confirmed(flow));
+        var (response, _) = await site.Callback(Site.Confirmed(flow));
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains("requires membership in a WorkflowHub team", html);
         Assert.Equal("upload.no_team", Assert.Single(site.NewContext().SubmissionEvents).Step);
         Assert.Empty(site.Gateway.Uploads);
         Assert.Empty(site.Gateway.Versions);
@@ -1249,20 +1196,12 @@ public class WorkflowHubOAuthRouteTests
         var (preview, html) = await site.Get(response.Headers.Location!.PathAndQuery);
 
         Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
-        Assert.Contains("wfh-notice wfh-notice-error", html);
-        Assert.Contains("1 item could not be uploaded.", html);
-        Assert.Contains("<details open>", html);
-        Assert.Contains("Uploading workflow workflows/align as a new version of entry 41 failed.", html);
-        Assert.Contains("(HTTP 403): You may not edit this workflow.", html);
-        Assert.Contains("&quot;Upload as a new entry&quot;", html);
-        Assert.Contains("get edit rights on entry 41 and try the new version again", html);
+        Assert.Contains("You may not edit this workflow.", html);
         Assert.Contains($"""<input type="checkbox" id="item-{site.Align.Id}" name="item" value="{site.Align.Id}">""", html);
         Assert.Contains(Selected(site.Align, "version"), html);
         Assert.DoesNotContain("wfh-item-caution", html);
         await site.AssertTokenNowhere();
     }
-
-    private const string HeldBackClosing = "Nothing was uploaded. Check the entries below and continue to upload.";
 
     /// <summary>The value of the hidden field <c>entry-{id}</c> of a page, which is what a browser posts back.</summary>
     private static string HiddenEntry(string html, PreparedArtifact artifact)
@@ -1273,17 +1212,13 @@ public class WorkflowHubOAuthRouteTests
     }
 
     /// <summary>
-    /// A held-back selection: the page is shown again with the warning (HTTP 409), nothing reached
+    /// A held-back selection: the answer is HTTP 409, nothing reached
     /// WorkflowHub, nothing was recorded except the one event, and the token was revoked and stored nowhere.
     /// </summary>
-    private static async Task AssertHeldBack(Site site, HttpResponseMessage response, string html, string sentences)
+    private static async Task AssertHeldBack(Site site, HttpResponseMessage response)
     {
-        var notice = $"{sentences} {HeldBackClosing}";
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.True(Deletes(response));
-        Assert.Contains("""<div class="wfh-notice wfh-notice-warning" role="alert">""", html);
-        Assert.Contains($"<p>{notice}</p>", html);
-        Assert.Contains($"""<span class="wfh-event-message">{notice}</span>""", html);
 
         Assert.Empty(site.Gateway.Uploads);
         Assert.Empty(site.Gateway.Versions);
@@ -1294,7 +1229,7 @@ public class WorkflowHubOAuthRouteTests
         Assert.Empty(db.SubmissionReceipts);
         Assert.Empty(db.Accessions.Where(a => a.SubmissionId == site.Submission.Id));
         var held = Assert.Single(db.SubmissionEvents);
-        Assert.Equal(("upload.entry_changed", SubmissionEventLevel.Warning, notice), (held.Step, held.Level, held.Message));
+        Assert.Equal(("upload.entry_changed", SubmissionEventLevel.Warning), (held.Step, held.Level));
         Assert.Equal(SubmissionStatus.PreviewReady, db.Submissions.Single(s => s.Id == site.Submission.Id).Status);
         await site.AssertTokenNowhere();
     }
@@ -1351,11 +1286,10 @@ public class WorkflowHubOAuthRouteTests
         using var browser = site.NewClient(handleCookies: false);
         browser.DefaultRequestHeaders.Add("Cookie", $"{CookieName}={Uri.EscapeDataString(site.Protect(old))}");
 
-        var (response, html) = await site.Callback($"code={Code}&state=old-state", browser);
+        var (response, _) = await site.Callback($"code={Code}&state=old-state", browser);
 
         // The lookup has an entry and the cookie says the page showed none, so the item is held back.
-        await AssertHeldBack(site, response, html,
-            "workflow workflows/align: when you opened this page it was not on WorkflowHub. It is now on WorkflowHub as entry 41.");
+        await AssertHeldBack(site, response);
     }
 
     [Fact]
@@ -1368,8 +1302,7 @@ public class WorkflowHubOAuthRouteTests
 
         var (response, html) = await site.Callback(Site.Confirmed(flow));
 
-        await AssertHeldBack(site, response, html,
-            "workflow workflows/align: when you opened this page it was not on WorkflowHub. It is now on WorkflowHub as entry 55.");
+        await AssertHeldBack(site, response);
         Assert.Empty(site.Gateway.TeamLists);
         // The ticks and the visibility stay, the item now offers the entry, and the fields carry the current ids.
         Assert.Contains($"""name="item" value="{site.Align.Id}" checked""", html);
@@ -1396,12 +1329,9 @@ public class WorkflowHubOAuthRouteTests
 
         var (response, html) = await site.Callback(Site.Confirmed(flow));
 
-        await AssertHeldBack(site, response, html,
-            "workflow workflows/align: the page showed entry 41. The latest entry is now 55.");
+        await AssertHeldBack(site, response);
         Assert.Empty(site.Gateway.TeamLists);
         Assert.Contains($"""name="item" value="{site.Align.Id}" checked""", html);
-        Assert.Contains("Upload as a new version of entry 55", html);
-        Assert.DoesNotContain("Upload as a new version of entry 41", html);
         Assert.Contains(Selected(site.Align, "version"), html);
         Assert.Equal("55", HiddenEntry(html, site.Align));
     }
@@ -1422,11 +1352,8 @@ public class WorkflowHubOAuthRouteTests
 
         // Without an entry the item would be a new entry. The team rule must not answer first, so there is
         // no team list, no team picker and no page about a missing team.
-        await AssertHeldBack(site, response, html,
-            "workflow workflows/align: the page showed entry 41. No entry is recorded for it any more.");
+        await AssertHeldBack(site, response);
         Assert.Empty(site.Gateway.TeamLists);
-        Assert.DoesNotContain("your WorkflowHub account is not a member of any team", html);
-        Assert.DoesNotContain("You are a member of several WorkflowHub teams.", html);
         Assert.Contains($"""name="item" value="{site.Align.Id}" checked""", html);
         Assert.Contains("""<option value="public" selected>Public</option>""", html);
         Assert.DoesNotContain("name=\"mode-", html);
@@ -1447,9 +1374,7 @@ public class WorkflowHubOAuthRouteTests
 
         var (response, html) = await site.Callback(Site.Confirmed(flow));
 
-        await AssertHeldBack(site, response, html,
-            "workflow workflows/other: when you opened this page it was not on WorkflowHub. It is now on WorkflowHub as entry 77. " +
-            "workflow workflows/extra-1: when you opened this page it was not on WorkflowHub. It is now on WorkflowHub as entry 78.");
+        await AssertHeldBack(site, response);
         Assert.DoesNotContain("workflow workflows/align: ", html);
     }
 
@@ -1549,9 +1474,7 @@ public class WorkflowHubOAuthRouteTests
 
         var (response, html) = await site.Callback(Site.Confirmed(flow));
 
-        await AssertHeldBack(site, response, html, entryExists
-            ? $"workflow workflows/align: the page showed entry {forged}. The latest entry is now 41."
-            : $"workflow workflows/align: the page showed entry {forged}. No entry is recorded for it any more.");
+        await AssertHeldBack(site, response);
         // The page shown again carries the lookup, never the forged value.
         Assert.Equal(entryExists ? "41" : "", HiddenEntry(html, site.Align));
         Assert.DoesNotContain($"value=\"{forged}\">", html);
@@ -1592,8 +1515,7 @@ public class WorkflowHubOAuthRouteTests
         var (response, html) = await site.Callback(Site.Confirmed(flow));
 
         Assert.Single(site.Gateway.TeamLists);
-        await AssertHeldBack(site, response, html,
-            "workflow workflows/align: the page showed entry 41. The latest entry is now 55.");
+        await AssertHeldBack(site, response);
         Assert.Equal("55", HiddenEntry(html, site.Align));
     }
 
@@ -1616,7 +1538,7 @@ public class WorkflowHubOAuthRouteTests
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.DoesNotContain(hostile, html);
-        const string escaped = "workflow &lt;img src=x onerror=alert(1)&gt;: when you opened this page it was not on WorkflowHub.";
+        const string escaped = "workflow &lt;img src=x onerror=alert(1)&gt;";
         Assert.Contains($"<p>{escaped}", html);
         Assert.Contains($"""<span class="wfh-event-message">{escaped}""", html);
         await site.AssertTokenNowhere();

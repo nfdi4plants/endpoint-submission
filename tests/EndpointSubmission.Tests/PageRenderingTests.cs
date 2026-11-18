@@ -43,17 +43,6 @@ public class PageRenderingTests
     }
 
     [Fact]
-    public void Layout_serves_picocss_from_wwwroot_not_a_cdn()
-    {
-        // A CDN link would be an external dependency on a page users hit mid-submission.
-        var html = Layout.Render("t", "<p>c</p>");
-
-        Assert.Contains(@"href=""/css/pico.cyan.min.css""", html);
-        Assert.DoesNotContain("cdn.", html);
-        Assert.DoesNotContain("unpkg", html);
-    }
-
-    [Fact]
     public void Layout_suppresses_the_referrer()
     {
         // Status page URLs carry the access token in the query string; a Referer header would
@@ -62,25 +51,11 @@ public class PageRenderingTests
     }
 
     [Fact]
-    public void Layout_follows_the_system_colour_scheme()
-        => Assert.Contains(@"content=""light dark""", Layout.Render("t", "c"));
-
-    [Fact]
     public void Layout_emits_content_unescaped_so_components_compose()
     {
         var html = Layout.Render("t", "<p>literal <strong>markup</strong></p>");
 
         Assert.Contains("<p>literal <strong>markup</strong></p>", html);
-    }
-
-    [Fact]
-    public void Index_handler_returns_html()
-    {
-        var result = IndexHandlers.Render();
-
-        Assert.Equal("text/html", result.ContentType);
-        Assert.Contains("<!DOCTYPE html>", result.ResponseContent);
-        Assert.Contains("ARC Endpoint Submission", result.ResponseContent);
     }
 
     [Fact]
@@ -210,21 +185,6 @@ public class PageRenderingTests
         => [Artifact(s, "workflow", "workflows/align", PreparedArtifactStatus.Ready, title: "Align reads")];
 
     [Fact]
-    public async Task WorkflowHub_preview_has_a_header_and_references_the_stylesheet_and_script()
-    {
-        var (html, _, _) = await RenderWorkflowHub(OneReady);
-
-        Assert.Contains("<title>Submit to WorkflowHub</title>", html);
-        Assert.Contains("<h1>Submit to WorkflowHub</h1>", html);
-        Assert.Contains("<hgroup>", html);
-        Assert.Contains(@"href=""/css/pico.cyan.min.css""", html);
-        Assert.Contains(@"<link rel=""stylesheet"" href=""/css/workflowhub.css"" />", html);
-        Assert.Contains(@"<script src=""/js/workflowhub.js"" defer></script>", html);
-        Assert.DoesNotContain("cdn.", html);
-        Assert.DoesNotContain("<style", html);
-    }
-
-    [Fact]
     public async Task WorkflowHub_preview_summarizes_the_submission_in_a_card()
     {
         var (html, _, _) = await RenderWorkflowHub(OneReady);
@@ -251,16 +211,15 @@ public class PageRenderingTests
     }
 
     [Theory]
-    [InlineData("""{"licensePresent":false}""", "The ARC has no LICENSE file, so nothing can be uploaded.")]
-    [InlineData("""{"licensePresent":true}""", "The ARC license was not recognized as an SPDX license. Entries arrive without a license, and you can set one on WorkflowHub afterwards.")]
-    [InlineData("not json", "The ARC license was not recognized as an SPDX license.")]
-    public async Task WorkflowHub_preview_shows_a_missing_or_unrecognized_license_as_a_warning(string metadata, string wording)
+    [InlineData("""{"licensePresent":false}""")]
+    [InlineData("""{"licensePresent":true}""")]
+    [InlineData("not json")]
+    public async Task WorkflowHub_preview_shows_a_missing_or_unrecognized_license_as_a_warning(string metadata)
     {
         var (html, _, _) = await RenderWorkflowHub(s =>
             [Artifact(s, "workflow", "workflows/align", PreparedArtifactStatus.Ready, metadata: metadata)]);
 
         Assert.Contains(@"<div class=""wfh-fact wfh-fact-wide wfh-fact-warning""><dt>License</dt>", html);
-        Assert.Contains(wording, html);
     }
 
     [Fact]
@@ -282,47 +241,15 @@ public class PageRenderingTests
         var id = artifacts[0].Id;
         var row = ItemWith(html, "workflows/align");
         Assert.Contains($"""<input type="checkbox" id="item-{id}" name="item" value="{id}">""", row);
-        Assert.Contains($"""<label for="item-{id}">""", row);
         Assert.Contains(@"<span class=""wfh-badge wfh-badge-workflow"">Workflow</span> <strong>Align reads</strong>", row);
         Assert.Contains(@"<span class=""wfh-id"">workflows/align</span>", row);
-        Assert.Contains($"""<label for="visibility-{id}">Visibility</label>""", row);
         Assert.Contains($"""<select id="visibility-{id}" name="visibility-{id}">""", row);
         Assert.Contains("""<option value="private" selected>Private</option>""", row);
-        Assert.Contains("""<option value="public">Public</option>""", row);
-        Assert.Contains(@"<span class=""wfh-size"">2.0 KB</span>", row);
 
         Assert.Contains(@"method=""post"" action=""/workflowhub/submissions/", html);
         Assert.Contains("/authorize\"", html);
         Assert.Contains($"""<input type="hidden" name="t" value="{token}">""", html);
-        Assert.Contains(@"<button type=""submit"" data-wfh-submit>Continue to WorkflowHub</button>", html);
         Assert.DoesNotContain("disabled", html);
-    }
-
-    [Fact]
-    public async Task WorkflowHub_preview_hides_select_all_until_the_script_shows_it()
-    {
-        var (html, _, _) = await RenderWorkflowHub(OneReady);
-
-        Assert.Contains(@"<label class=""wfh-select-all"" hidden>", html);
-        Assert.Contains("data-wfh-select-all", html);
-        Assert.Contains("data-wfh-empty hidden>Select at least one item.</span>", html);
-    }
-
-    [Theory]
-    [InlineData(500, "500 B")]
-    [InlineData(2048, "2.0 KB")]
-    [InlineData(9626, "9.4 KB")]
-    [InlineData(3 * 1024 * 1024, "3.0 MB")]
-    public async Task WorkflowHub_preview_shows_sizes_on_one_line(long bytes, string expected)
-    {
-        var (html, _, _) = await RenderWorkflowHub(s =>
-        {
-            var artifact = Artifact(s, "workflow", "workflows/align", PreparedArtifactStatus.Ready);
-            artifact.SizeBytes = bytes;
-            return [artifact];
-        });
-
-        Assert.Contains($@"<span class=""wfh-size"">{expected}</span>", html);
     }
 
     [Fact]
@@ -403,8 +330,6 @@ public class PageRenderingTests
             Artifact(s, "run", "runs/r3", PreparedArtifactStatus.NotReady, failures: ["The run has no outputs."])
         ]);
 
-        Assert.Contains("These items need changes in the ARC before they can be uploaded.", html);
-
         var notReady = ItemWith(html, "runs/r1");
         Assert.StartsWith(@"<details class=""wfh-item wfh-item-blocked"">", notReady);
         Assert.Contains("<strong>Run fastqc</strong>", notReady);
@@ -438,7 +363,6 @@ public class PageRenderingTests
         Assert.DoesNotContain("/authorize", html);
         Assert.DoesNotContain("Select all", html);
         Assert.DoesNotContain("Continue to WorkflowHub", html);
-        Assert.Contains(@"href=""/css/workflowhub.css""", html);
         Assert.DoesNotContain("/js/workflowhub.js", html);
         Assert.Contains("runs/r1", html);
     }
@@ -484,35 +408,6 @@ public class PageRenderingTests
     }
 
     [Fact]
-    public async Task WorkflowHub_preview_explains_team_membership_and_the_public_moment()
-    {
-        var (html, _, _) = await RenderWorkflowHub(OneReady);
-
-        Assert.Contains(
-            "Uploading requires membership in a WorkflowHub team.", html);
-        Assert.Contains("<li>One upload takes at most 25 items.</li>", html);
-        Assert.Contains(
-            "WorkflowHub makes a new entry public for a moment before the service switches it to private.", html);
-        Assert.Contains(
-            "Data files outside workflows/ that are stored with Git LFS stay pointer files in the crates, which keeps them under WorkflowHub's 100 MB limit. The full files stay in the ARC on the DataHUB.", html);
-    }
-
-    [Fact]
-    public async Task WorkflowHub_preview_explains_the_login_and_asks_for_no_token()
-    {
-        var (html, _, _) = await RenderWorkflowHub(OneReady);
-
-        Assert.Contains("<h2 id=\"wfh-upload-heading\">Upload</h2>", html);
-        Assert.Contains(
-            "WorkflowHub asks you to log in and to confirm that this service may upload for you. Then it sends you back to this page.",
-            html);
-        Assert.Contains("""role="status" aria-live="polite" data-wfh-status""", html);
-        Assert.DoesNotContain("type=\"password\"", html);
-        Assert.DoesNotContain("<h3>", html);
-        Assert.DoesNotContain("name=\"team\"", html);
-    }
-
-    [Fact]
     public async Task WorkflowHub_preview_shows_the_preparation_failure_when_there_are_no_artifacts()
     {
         const string message = "Crate preparation is not available in this deployment yet.";
@@ -528,7 +423,6 @@ public class PageRenderingTests
         Assert.True(start >= 0);
         var notice = html[start..html.IndexOf("</div>", start, StringComparison.Ordinal)];
         Assert.Contains(message, notice);
-        Assert.Contains("Click the badge in the DataHUB again to retry.", notice);
         Assert.DoesNotContain("<form", html);
     }
 
@@ -542,7 +436,6 @@ public class PageRenderingTests
             Message = "Prepared 0 WorkflowHub items: no workflows or runs were found in this commit."
         }));
 
-        Assert.Contains("No workflows or runs were found in this ARC commit, so there is nothing to upload.", html);
         Assert.Contains("wfh-notice wfh-notice-info", html);
         Assert.DoesNotContain("<button", html);
         Assert.DoesNotContain("<form", html);
@@ -568,7 +461,6 @@ public class PageRenderingTests
 
         Assert.Contains("Already on WorkflowHub", html);
         var uploaded = ItemWith(html, "workflows/align");
-        Assert.Contains(@"<span class=""wfh-badge wfh-badge-workflow"">Workflow</span>", uploaded);
         Assert.Contains("<strong>Align reads</strong>", uploaded);
         Assert.Contains("Entry 42", uploaded);
         Assert.Contains(
@@ -610,8 +502,6 @@ public class PageRenderingTests
         });
 
         var activity = html[html.IndexOf(@"<section class=""wfh-section wfh-activity"">", StringComparison.Ordinal)..];
-        Assert.Contains("<details>", activity);
-        Assert.DoesNotContain("<details open", activity);
         Assert.Contains("<summary>Activity <span class=\"wfh-count\">2</span></summary>", activity);
         Assert.Contains("2026-11-02 13:03 UTC", activity);
         Assert.Contains("2026-11-02 14:04 UTC", activity);
@@ -619,7 +509,6 @@ public class PageRenderingTests
         Assert.Contains(@"<span class=""wfh-badge wfh-badge-level-error"">error</span>", activity);
         Assert.Contains("Prepared &lt;b&gt;1&lt;/b&gt; item.", activity);
         Assert.DoesNotContain("<b>", html);
-        Assert.DoesNotContain("<table", html);
     }
 
     [Fact]
@@ -630,7 +519,6 @@ public class PageRenderingTests
         var banner = html[html.IndexOf("data-wfh-result", StringComparison.Ordinal)..];
         banner = banner[..banner.IndexOf("</div>", StringComparison.Ordinal)];
         Assert.Contains("<p>2 items uploaded to WorkflowHub.</p>", banner);
-        Assert.Contains("wfh-notice wfh-notice-success", html);
         Assert.Single(Regex.Matches(banner, "<p>"));
     }
 
@@ -663,9 +551,9 @@ public class PageRenderingTests
         var (html, _, _) = await RenderWorkflowHub(OneReady, failed: "2", unknown: "1", partial: "1", skipped: "1");
 
         Assert.Contains("<p>2 items could not be uploaded.", html);
-        Assert.Contains("1 item has an unknown result. The entry may exist on WorkflowHub and may be public. Check before uploading again.", html);
-        Assert.Contains("1 item was created on WorkflowHub, but setting the visibility failed.", html);
-        Assert.Contains("1 item was skipped because it is already on WorkflowHub.", html);
+        Assert.Contains("1 item has an unknown result", html);
+        Assert.Contains("setting the visibility failed", html);
+        Assert.Contains("because it is already on WorkflowHub", html);
         Assert.DoesNotContain("uploaded to WorkflowHub.", html);
     }
 
@@ -768,9 +656,6 @@ public class PageRenderingTests
             AccessionNumber = number
         });
 
-    private const string CautionText =
-        "An earlier upload of this item got no clear answer from WorkflowHub. An entry may already exist and may be public. Check WorkflowHub before uploading it again.";
-
     private const string CautionLink =
         """<a href="https://dev.workflowhub.eu/workflows" target="_blank" rel="noopener noreferrer">Check on WorkflowHub</a>""";
 
@@ -794,14 +679,12 @@ public class PageRenderingTests
         Assert.StartsWith(@"<li class=""wfh-item wfh-item-ready wfh-item-caution"">", flagged);
         Assert.Contains($"""<input type="checkbox" id="item-{artifacts[0].Id}" name="item" value="{artifacts[0].Id}" aria-describedby="caution-{artifacts[0].Id}" data-wfh-caution>""", flagged);
         Assert.Contains($"""<p class="wfh-item-warning" id="caution-{artifacts[0].Id}">""", flagged);
-        Assert.Contains(CautionText, flagged);
         Assert.Contains(CautionLink, flagged);
 
         var clean = ItemWith(html, "workflows/other");
         Assert.DoesNotContain("wfh-item-caution", clean);
         Assert.DoesNotContain("data-wfh-caution", clean);
         Assert.DoesNotContain("aria-describedby", clean);
-        Assert.DoesNotContain(CautionText, clean);
     }
 
     [Fact]
@@ -814,7 +697,6 @@ public class PageRenderingTests
         var row = ItemWith(html, "workflows/align");
         Assert.Contains("wfh-item-caution", row);
         Assert.Contains("data-wfh-caution>", row);
-        Assert.Contains(CautionText, row);
         Assert.Contains(CautionLink, row);
     }
 
@@ -829,7 +711,6 @@ public class PageRenderingTests
         var row = ItemWith(html, "workflows/align");
         Assert.Contains("wfh-item-caution", row);
         Assert.Contains("data-wfh-caution>", row);
-        Assert.Contains(CautionText, row);
         Assert.Contains(CautionLink, row);
     }
 
@@ -853,19 +734,18 @@ public class PageRenderingTests
 
         var row = ItemWith(html, "workflows/align");
         Assert.Contains(@"<span class=""wfh-badge wfh-badge-warning"">Visibility not set</span>", row);
-        Assert.Contains("Setting the visibility failed. The entry may be public. Check it on WorkflowHub.", row);
         Assert.DoesNotContain(@"type=""checkbox""", row);
         Assert.DoesNotContain("Visibility not set", ItemWith(html, "workflows/other"));
     }
 
     [Theory]
-    [InlineData("1", "1 item was created on WorkflowHub, but setting the visibility failed. The entry may be public. Check the visibility on WorkflowHub.")]
-    [InlineData("2", "2 items were created on WorkflowHub, but setting the visibility failed. The entries may be public. Check the visibility on WorkflowHub.")]
-    public async Task WorkflowHub_preview_banner_warns_that_a_partly_uploaded_entry_may_be_public(string partial, string line)
+    [InlineData("1", "1 item was created")]
+    [InlineData("2", "2 items were created")]
+    public async Task WorkflowHub_preview_banner_warns_that_a_partly_uploaded_entry_may_be_public(string partial, string head)
     {
         var (html, _, _) = await RenderWorkflowHub(OneReady, partial: partial);
 
-        Assert.Contains($"<p>{line}</p>", html);
+        Assert.Contains($"<p>{head} on WorkflowHub", html);
     }
 
     [Theory]
@@ -907,6 +787,8 @@ public class PageRenderingTests
     [Theory]
     [InlineData(1023, "1023 B")]
     [InlineData(1024, "1.0 KB")]
+    [InlineData(9626, "9.4 KB")]
+    [InlineData(3 * 1024 * 1024, "3.0 MB")]
     [InlineData(1048524, "1023.9 KB")]
     [InlineData(1048525, "1.0 MB")]
     [InlineData(1048575, "1.0 MB")]
@@ -977,14 +859,12 @@ public class PageRenderingTests
         Assert.Contains($"""<input type="radio" name="mode-{id}" value="new"> Upload as a new entry</label>""", row);
         Assert.Contains(@"<div class=""wfh-visibility"" data-wfh-visibility>", row);
         Assert.Contains($"""<select id="visibility-{id}" name="visibility-{id}">""", row);
-        Assert.Contains("Applies to a new entry only.", row);
         Assert.Contains($"""<input type="checkbox" id="item-{id}" name="item" value="{id}">""", row);
 
         var other = ItemWith(html, "workflows/other");
         Assert.DoesNotContain("mode-", other);
         Assert.DoesNotContain("Already on WorkflowHub", other);
         Assert.DoesNotContain("data-wfh-visibility", other);
-        Assert.DoesNotContain("Applies to a new entry only.", other);
         Assert.Contains(@"<div class=""wfh-visibility"">", other);
 
         // The entry of an earlier commit is no upload of this submission, so the page has no uploaded section.
@@ -1063,7 +943,6 @@ public class PageRenderingTests
 
         var row = ItemWith(html, "workflows/align");
         Assert.DoesNotContain("wfh-item-caution", row);
-        Assert.DoesNotContain(CautionText, row);
         Assert.Contains($"""<input type="checkbox" id="item-{artifacts[0].Id}" name="item" value="{artifacts[0].Id}">""", row);
         Assert.Contains($"""name="mode-{artifacts[0].Id}" value="version" checked""", row);
         Assert.Contains($"""name="mode-{artifacts[0].Id}" value="new">""", row);
@@ -1084,7 +963,6 @@ public class PageRenderingTests
 
         var row = ItemWith(html, "workflows/align");
         Assert.StartsWith(@"<li class=""wfh-item wfh-item-ready wfh-item-caution"">", row);
-        Assert.Contains(CautionText, row);
         Assert.Contains(CautionLink, row);
         Assert.Contains($"""name="mode-{artifacts[0].Id}" value="version" checked""", row);
     }

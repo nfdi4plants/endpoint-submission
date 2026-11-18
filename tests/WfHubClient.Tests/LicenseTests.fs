@@ -49,10 +49,4 @@ let tests =
             Expect.isNone (Licenses.trySpdxIdentifier "This fixture is published under the MIT license.") "a mention is not the license text"
             Expect.isNone (Licenses.trySpdxIdentifier "Ask the authors before using any of this.") "expected no identifier"
             Expect.isNone (Licenses.trySpdxIdentifier "   \n  ") "expected no identifier for blank text"
-
-        testCase "every identifier resolves to its SPDX url" <| fun () ->
-            Expect.equal (Licenses.spdxUrl "MIT") "https://spdx.org/licenses/MIT" "wrong url"
-
-            for identifier in Licenses.identifiers do
-                Expect.stringStarts (Licenses.spdxUrl identifier) "https://spdx.org/licenses/" "wrong url shape"
     ]

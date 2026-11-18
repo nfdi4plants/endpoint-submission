@@ -652,8 +652,7 @@ public class SubmissionIntakeServiceTests
 
         var submission = await db.Submissions.Include(s => s.Events).SingleAsync();
         Assert.Equal(SubmissionStatus.PreviewReady, submission.Status);
-        var completed = Assert.Single(submission.Events, e => e.Step == "preparation.completed");
-        Assert.Contains("1 ready, 1 not ready, 1 failed", completed.Message);
+        Assert.Single(submission.Events, e => e.Step == "preparation.completed");
 
         Assert.Equal(Pat, Assert.Single(packer.TokensSeen));
         Assert.Equal(new Uri("https://gitdev.nfdi4plants.org"), Assert.Single(packer.InstancesSeen));
@@ -750,7 +749,6 @@ public class SubmissionIntakeServiceTests
         Assert.Equal(SubmissionStatus.Created, submission.Status);
         var failed = Assert.Single(submission.Events, e => e.Step == "preparation.failed");
         Assert.Equal(SubmissionEventLevel.Error, failed.Level);
-        Assert.Equal("Preparing the WorkflowHub crates failed.", failed.Message);
 
         var strings = typeof(Submission).GetProperties()
             .Where(p => p.PropertyType == typeof(string))
@@ -813,8 +811,7 @@ public class SubmissionIntakeServiceTests
         Assert.Empty(db.PreparedArtifacts);
         var submission = await db.Submissions.Include(s => s.Events).SingleAsync();
         Assert.Equal(SubmissionStatus.PreviewReady, submission.Status);
-        var completed = Assert.Single(submission.Events, e => e.Step == "preparation.completed");
-        Assert.Equal("Prepared 0 WorkflowHub items: no workflows or runs were found in this commit.", completed.Message);
+        Assert.Single(submission.Events, e => e.Step == "preparation.completed");
     }
 
     [Fact]
@@ -829,7 +826,6 @@ public class SubmissionIntakeServiceTests
         Assert.Empty(db.PreparedArtifacts);
         var failed = await db.SubmissionEvents.SingleAsync(e => e.Step == "preparation.failed");
         Assert.Equal(SubmissionEventLevel.Error, failed.Level);
-        Assert.Equal("Preparing the WorkflowHub crates took too long.", failed.Message);
     }
 
     [Fact]

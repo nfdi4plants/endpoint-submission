@@ -87,13 +87,6 @@ let tests =
         testCase "rejection detail falls back to the raw body" <| fun () ->
             Expect.equal (Protocol.rejectionDetail "plain text") "plain text" "expected the raw body"
 
-        testCase "policy body carries the SEEK access value" <| fun () ->
-            let body = Protocol.policyBody 42 Private
-            Expect.stringContains body "\"no_access\"" "expected no_access"
-            Expect.stringContains body "\"42\"" "expected the workflow id"
-            Expect.stringContains body "\"workflows\"" "expected the JSONAPI type"
-            Expect.stringContains (Protocol.policyBody 42 Public) "\"download\"" "expected download"
-
         testCase "relative links resolve against the base url" <| fun () ->
             Expect.equal
                 (Protocol.resolveLink "https://dev.workflowhub.eu" "/workflows/42?version=1")

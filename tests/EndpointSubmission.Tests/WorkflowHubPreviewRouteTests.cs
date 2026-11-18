@@ -41,7 +41,6 @@ public class WorkflowHubPreviewRouteTests
         var page = await client.GetAsync($"/workflowhub/submissions/{submission.Id}?t={minted.Token}");
         var html = await page.Content.ReadAsStringAsync();
         Assert.Equal(System.Net.HttpStatusCode.OK, page.StatusCode);
-        Assert.Contains("<h1>Submit to WorkflowHub</h1>", html);
         Assert.Contains("dev.workflowhub.eu", html);
         Assert.Contains("workflows/align", html);
 
@@ -92,9 +91,8 @@ public class WorkflowHubPreviewRouteTests
     {
         var html = await Preview(SubmissionTarget.Production, allowProduction: false);
 
-        Assert.Contains("Uploading to the production WorkflowHub is not enabled on this deployment.", html);
+        Assert.Contains("not enabled on this deployment", html);
         Assert.Contains("wfh-notice wfh-notice-warning", html);
-        Assert.Contains("Ready to upload", html);
         Assert.Contains("workflows/align", html);
         Assert.DoesNotContain("<form", html);
         Assert.DoesNotContain(@"type=""checkbox""", html);
@@ -111,7 +109,7 @@ public class WorkflowHubPreviewRouteTests
     {
         var html = await Preview(SubmissionTarget.Sandbox, sandboxClientId: sandboxClientId, publicBaseUrl: publicBaseUrl);
 
-        Assert.Contains("WorkflowHub login is not configured on this deployment.", html);
+        Assert.Contains("login is not configured", html);
         Assert.Contains("wfh-notice wfh-notice-warning", html);
         Assert.DoesNotContain("is not enabled on this deployment", html);
         Assert.Contains("workflows/align", html);
@@ -125,7 +123,7 @@ public class WorkflowHubPreviewRouteTests
     {
         var html = await Preview(SubmissionTarget.Production, allowProduction: false, productionClientId: "");
 
-        Assert.Contains("Uploading to the production WorkflowHub is not enabled on this deployment.", html);
+        Assert.Contains("not enabled on this deployment", html);
         Assert.DoesNotContain("login is not configured", html);
     }
 

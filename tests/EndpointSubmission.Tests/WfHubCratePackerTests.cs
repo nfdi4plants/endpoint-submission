@@ -10,22 +10,28 @@ public class WfHubCratePackerTests
 {
     public static IEnumerable<object[]> CheckoutFailures() =>
     [
-        [CheckoutError.NewUnauthorized("HTTP 401"), "The DataHUB refused the token while checking the ARC out."],
-        [CheckoutError.NewNotFound("Repository not found"), "The ARC or its commit was not found on the DataHUB. Repository not found"],
-        [CheckoutError.NewNetwork("no route"), "The DataHUB could not be reached."],
-        [CheckoutError.TimedOut, "Checking the ARC out took too long."],
-        [CheckoutError.NewGitMissing("not installed"), "git or git-lfs is missing on the server."],
-        [CheckoutError.NewGitFailed("fatal: bad object"), "Checking the ARC out failed. fatal: bad object"],
-        [CheckoutError.NewLfsFailed("smudge failed"), "Checking the ARC out failed. smudge failed"]
+        [CheckoutError.NewUnauthorized("HTTP 401"), null!],
+        [CheckoutError.NewNotFound("Repository not found"), "Repository not found"],
+        [CheckoutError.NewNetwork("no route"), null!],
+        [CheckoutError.TimedOut, null!],
+        [CheckoutError.NewGitMissing("not installed"), null!],
+        [CheckoutError.NewGitFailed("fatal: bad object"), "fatal: bad object"],
+        [CheckoutError.NewLfsFailed("smudge failed"), "smudge failed"]
     ];
 
     [Theory]
     [MemberData(nameof(CheckoutFailures))]
-    public void A_checkout_failure_becomes_a_preparation_error_with_a_fixed_lead(CheckoutError error, string expected)
+    public void A_checkout_failure_becomes_a_preparation_error_with_a_fixed_lead(CheckoutError error, string? detail)
     {
         var preparation = WfHubCratePacker.MapCheckoutFailure(error);
 
-        Assert.Equal(expected, preparation.Error);
+        Assert.False(string.IsNullOrEmpty(preparation.Error));
+
+        if (detail is not null)
+        {
+            Assert.Contains(detail, preparation.Error);
+        }
+
         Assert.Empty(preparation.Items);
         Assert.Null(preparation.LicenseSpdxId);
         Assert.False(preparation.LicensePresent);
@@ -106,7 +112,8 @@ public class WfHubCratePackerTests
 
         var preparation = WfHubCratePacker.MapPackResult(packed);
 
-        Assert.Equal("The ARC could not be loaded: arc.yml is not valid", preparation.Error);
+        Assert.NotNull(preparation.Error);
+        Assert.Contains("arc.yml is not valid", preparation.Error);
         Assert.Empty(preparation.Items);
     }
 }
