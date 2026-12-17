@@ -486,6 +486,51 @@ steps:
                     Expect.isFalse (List.contains ("./" + ga) ids) "no Galaxy workflow"
                     Expect.isFalse (List.contains galaxyLanguage ids) "no Galaxy language")
 
+            let runPath = "runs/MyRun/run.cwl"
+            let wrapper = Cwl.workflowCwl.Replace("run: tool.cwl", "run: ../../" + cwl)
+
+            let withRun runCwl extras check =
+                let fixture = Fixtures.validArc ()
+                let files = fixture.ExtraFiles |> List.filter (fun (path, _) -> path <> runPath)
+                let result = packFixture { fixture with ExtraFiles = (runPath, runCwl) :: extras @ files }
+
+                withZip (item "MyRun" result) (fun zip ->
+                    Expect.equal (entryText zip runPath) runCwl "original run wrapper"
+                    use document = JsonDocument.Parse(entryText zip "ro-crate-metadata.json")
+                    let graph = document.RootElement.GetProperty("@graph").EnumerateArray() |> Seq.toList
+                    let main = id ((entity graph "./").GetProperty "mainEntity")
+                    let actions = graph |> List.filter (fun e -> List.contains "CreateAction" (types e))
+                    Expect.isNonEmpty actions "run invocations"
+
+                    for action in actions do
+                        Expect.equal (id (action.GetProperty "instrument")) main "invocation uses the main workflow"
+
+                    check zip graph main)
+
+            testCase "a single workflow step promotes its Galaxy sibling in the run crate" <| fun () ->
+                withRun wrapper [ ga, galaxy ] (fun zip graph main ->
+                    checkGalaxy graph main
+                    Expect.equal (entryText zip ga) galaxy "original Galaxy workflow"
+                    Expect.equal (entryText zip cwl) Cwl.workflowCwl "original workflow CWL"
+                    Expect.equal (entryText zip tool) Cwl.toolCwl "CWL dependency"
+                    Expect.equal (entryText zip "assays/MyAssay/dataset/data.csv") "a,b\n1,2\n" "run input"
+                    Expect.equal (entryText zip "runs/MyRun/result.csv") "c\n3\n" "run output")
+
+            let checkCwlRun (zip: ZipArchive) graph main =
+                Expect.equal main ("./" + runPath) "run.cwl stays main"
+                Expect.isNull (zip.GetEntry ga) "no Galaxy file"
+                Expect.isFalse (graph |> List.exists (fun e -> id e = galaxyLanguage)) "no Galaxy language"
+
+            testCase "a run needs an exact Galaxy sibling of the referenced workflow" <| fun () ->
+                withRun wrapper [ "workflows/MyWorkflow/Workflow.ga", galaxy ] checkCwlRun
+
+            testCase "two steps calling the same Galaxy workflow keep the CWL run" <| fun () ->
+                let second = wrapper.Substring(wrapper.IndexOf("  step1:", StringComparison.Ordinal))
+                withRun (wrapper + second.Replace("step1:", "step2:")) [ ga, galaxy ] checkCwlRun
+
+            testCase "a command line run does not promote a workflow listed in its metadata" <| fun () ->
+                withRun Cwl.runCwl [ ga, galaxy ] checkCwlRun
+
             testCase "metadata parses and required entries exist" <| fun () ->
                 let result = packFixture (Fixtures.validArc ())
 

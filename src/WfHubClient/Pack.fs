@@ -301,16 +301,25 @@ module Pack =
           Description = description
           Status = status }
 
-    // Temporary: remove this helper and its call once ARCtrl exports Galaxy workflows.
-    let private promoteGalaxy (arc: ARC) identifier (crateJson: string) =
-        let path = $"workflows/{identifier}/workflow.ga"
+    // Temporary: remove this helper and both calls once ARCtrl exports Galaxy workflows and runs.
+    let private promoteGalaxy (arc: ARC) mainPath runCwl (crateJson: string) =
+        // A single direct step is assumed to describe the entire Galaxy run.
+        let cwlPath =
+            match runCwl with
+            | Some (CWL.CWLProcessingUnit.Workflow wrapper) when wrapper.Steps.Count = 1 ->
+                match CWL.ListEntry.tryValue wrapper.Steps[0] |> Option.map _.Run with
+                | Some (CWL.WorkflowStepRun.RunString path | CWL.WorkflowStepRun.RunImport path) ->
+                    ArcPathHelper.resolvePathFromFile mainPath path
+                | _ -> mainPath
+            | _ -> mainPath
 
-        if not (arc.FileSystem.Tree.ToFilePaths() |> Array.contains path) then
-            crateJson
-        else
+        match cwlPath.Split('/') with
+        | [| "workflows"; identifier; "workflow.cwl" |] when
+            arc.FileSystem.Tree.ToFilePaths() |> Array.contains $"workflows/{identifier}/workflow.ga" ->
             let crate = JsonNode.Parse crateJson
             let graph = crate["@graph"].AsArray()
-            let gaId = "./" + path
+            let gaId = $"./workflows/{identifier}/workflow.ga"
+            let cwlId = "./" + cwlPath
             let languageId = "https://w3id.org/workflowhub/workflow-ro-crate#galaxy"
             let id (node: JsonNode) = node["@id"].GetValue<string>()
 
@@ -328,17 +337,20 @@ module Pack =
                     node :> JsonNode
 
             let root = graph |> Seq.find (fun node -> id node = "./")
-            let cwlId = id root["mainEntity"]
+            let mainId = id root["mainEntity"]
             let cwl = graph |> Seq.find (fun node -> id node = cwlId)
-            cwl["@type"].AsArray().Add("HowTo")
 
-            let parts =
-                match root["hasPart"] with
-                | :? JsonArray as parts -> parts
+            // In run crates the referenced workflow.cwl starts as a plain File.
+            let asArray (node: JsonNode) (key: string) =
+                match node[key] with
+                | :? JsonArray as values -> values
                 | single ->
-                    let parts = JsonArray(single.DeepClone())
-                    root["hasPart"] <- parts
-                    parts
+                    let values = JsonArray(single.DeepClone())
+                    node[key] <- values
+                    values
+
+            (asArray cwl "@type").Add("HowTo")
+            let parts = asArray root "hasPart"
 
             if not (parts |> Seq.exists (fun part -> id part = gaId)) then
                 parts.Add(reference gaId)
@@ -349,12 +361,19 @@ module Pack =
             ga["programmingLanguage"] <- reference languageId
             root["mainEntity"] <- reference gaId
 
+            for node in graph do
+                match node["instrument"] with
+                | :? JsonObject as instrument when id instrument = mainId ->
+                    node["instrument"] <- reference gaId
+                | _ -> ()
+
             let language = getOrAdd languageId
             language["@type"] <- JsonValue.Create "ComputerLanguage"
             language["name"] <- JsonValue.Create "Galaxy"
             language["identifier"] <- reference "https://galaxyproject.org/"
             language["url"] <- reference "https://galaxyproject.org/"
             crate.ToJsonString()
+        | _ -> crateJson
 
     /// Loads the ARC at `arcDirectory` and turns every workflow and run into a `PackedItem`:
     /// metadata checks first, then — only for items that pass — a crate write and zip assembly.
@@ -406,7 +425,7 @@ module Pack =
                                 arc.FileSystem,
                                 crateLicense
                             )
-                            |> promoteGalaxy arc workflow.Identifier))
+                            |> promoteGalaxy arc $"workflows/{workflow.Identifier}/workflow.cwl" None))
                 |> List.ofSeq
 
             let runItems =
@@ -420,7 +439,8 @@ module Pack =
                         run.Description
                         (Readiness.runFailures run @ licenseFailures)
                         (fun () ->
-                            ARCtrl.Json.ARC.ROCrate.writeRunAsCrate (run, arc.FileSystem, crateLicense)))
+                            ARCtrl.Json.ARC.ROCrate.writeRunAsCrate (run, arc.FileSystem, crateLicense)
+                            |> promoteGalaxy arc $"runs/{run.Identifier}/run.cwl" run.CWLDescription))
                 |> List.ofSeq
 
             { Items = workflowItems @ runItems
