@@ -361,6 +361,34 @@ module Pack =
             ga["programmingLanguage"] <- reference languageId
             root["mainEntity"] <- reference gaId
 
+            let copy (source: JsonNode) (key: string) =
+                if not (isNull source[key]) then
+                    ga[key] <- source[key].DeepClone()
+
+            for key in [ "creator"; "dateCreated"; "sdPublisher"; "input"; "output" ] do
+                copy cwl key
+
+            // Use the referenced workflow's metadata even when the crate describes a run.
+            match arc.Workflows |> Seq.tryFind (fun w -> w.Identifier = identifier) with
+            | Some workflow ->
+                for key, value in
+                    [ "name", workflow.Title
+                      "description", workflow.Description
+                      "version", workflow.Version
+                      "url", workflow.URI ] do
+                    value |> Option.iter (fun text -> ga[key] <- JsonValue.Create text)
+
+                // ARCtrl attaches run parameters to run.cwl. Wrappers can rename them.
+                match runCwl, workflow.CWLDescription with
+                | Some wrapper, Some target ->
+                    let inputs cwl = CWL.CWLProcessingUnit.getInputValues cwl |> Seq.map _.Name |> Set.ofSeq
+                    let outputs cwl = CWL.CWLProcessingUnit.getOutputValues cwl |> Seq.map _.Name |> Set.ofSeq
+                    let run = graph |> Seq.find (fun node -> id node = mainId)
+                    if inputs wrapper = inputs target then copy run "input"
+                    if outputs wrapper = outputs target then copy run "output"
+                | _ -> ()
+            | None -> ()
+
             for node in graph do
                 match node["instrument"] with
                 | :? JsonObject as instrument when id instrument = mainId ->

@@ -435,10 +435,29 @@ let tests =
 
                     check graph (id (root.GetProperty "mainEntity")))
 
-            let checkGalaxy graph main =
+            let checkGalaxy source graph main =
                 Expect.equal main ("./" + ga) "Galaxy is main"
                 let workflow = entity graph main
                 Expect.containsAll (types workflow) [ "File"; "SoftwareSourceCode"; "ComputationalWorkflow" ] "GA types"
+                for key, expected in
+                    [ "name", "My workflow"
+                      "description", "A workflow that does things."
+                      "version", "1.0.0"
+                      "url", "https://git.example.org/my/repo" ] do
+                    Expect.equal (workflow.GetProperty(key).GetString()) expected $"Galaxy workflow {key}"
+
+                let original = entity graph ("./" + source)
+                for key in [ "input"; "output" ] do
+                    let parameter = id (workflow.GetProperty key)
+                    Expect.equal parameter (id (original.GetProperty key)) $"shared {key}"
+                    Expect.contains (types (entity graph parameter)) "FormalParameter" $"resolved {key}"
+
+                if source = cwl then
+                    for key in [ "creator"; "dateCreated"; "sdPublisher" ] do
+                        Expect.equal (workflow.GetProperty(key).GetRawText()) (original.GetProperty(key).GetRawText()) key
+                else
+                    Expect.isFalse (workflow.TryGetProperty("creator") |> fst) "run performer is not the workflow creator"
+
                 let subject = id (workflow.GetProperty "subjectOf")
                 Expect.equal subject ("./" + cwl) "CWL describes Galaxy"
                 Expect.contains (types (entity graph subject)) "HowTo" "CWL description type"
@@ -452,7 +471,7 @@ let tests =
 
             testCase "Galaxy is main alongside executable CWL and its tool" <| fun () ->
                 let fixture = Fixtures.validArc ()
-                withWorkflow { fixture with ExtraFiles = (ga, galaxy) :: fixture.ExtraFiles } checkGalaxy
+                withWorkflow { fixture with ExtraFiles = (ga, galaxy) :: fixture.ExtraFiles } (checkGalaxy cwl)
 
             testCase "Galaxy is main alongside abstract CWL without a tool file" <| fun () ->
                 let abstractCwl = """cwlVersion: v1.2
@@ -476,7 +495,7 @@ steps:
     out: [result]
 """
                 let fixture = { Fixtures.validArc () with ExtraFiles = [ ga, galaxy; cwl, abstractCwl ] }
-                withWorkflow fixture checkGalaxy
+                withWorkflow fixture (checkGalaxy cwl)
 
             testCase "without workflow.ga the original CWL remains main with its tool" <| fun () ->
                 withWorkflow (Fixtures.validArc ()) (fun graph main ->
@@ -509,12 +528,22 @@ steps:
 
             testCase "a single workflow step promotes its Galaxy sibling in the run crate" <| fun () ->
                 withRun wrapper [ ga, galaxy ] (fun zip graph main ->
-                    checkGalaxy graph main
+                    checkGalaxy runPath graph main
                     Expect.equal (entryText zip ga) galaxy "original Galaxy workflow"
                     Expect.equal (entryText zip cwl) Cwl.workflowCwl "original workflow CWL"
                     Expect.equal (entryText zip tool) Cwl.toolCwl "CWL dependency"
                     Expect.equal (entryText zip "assays/MyAssay/dataset/data.csv") "a,b\n1,2\n" "run input"
                     Expect.equal (entryText zip "runs/MyRun/result.csv") "c\n3\n" "run output")
+
+            testCase "a renamed run output stays on the wrapper" <| fun () ->
+                let renamed = wrapper.Replace("  result:", "  wrapper_result:")
+                withRun renamed [ ga, galaxy ] (fun _ graph main ->
+                    Expect.equal main ("./" + ga) "Galaxy is main"
+                    let workflow = entity graph main
+                    let run = entity graph ("./" + runPath)
+                    Expect.equal (id (workflow.GetProperty "input")) (id (run.GetProperty "input")) "shared input"
+                    Expect.isTrue (run.TryGetProperty("output") |> fst) "wrapper retains its output"
+                    Expect.isFalse (workflow.TryGetProperty("output") |> fst) "no renamed output on Galaxy")
 
             let checkCwlRun (zip: ZipArchive) graph main =
                 Expect.equal main ("./" + runPath) "run.cwl stays main"
