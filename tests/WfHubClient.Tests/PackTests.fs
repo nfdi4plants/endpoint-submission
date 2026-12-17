@@ -396,6 +396,96 @@ let tests =
         ]
 
         testList "crate zips" [
+            let ga = "workflows/MyWorkflow/workflow.ga"
+            let cwl = "workflows/MyWorkflow/workflow.cwl"
+            let tool = "workflows/MyWorkflow/tool.cwl"
+            let galaxy = """{"a_galaxy_workflow":"true","name":"My workflow","steps":{}}"""
+            let galaxyLanguage = "https://w3id.org/workflowhub/workflow-ro-crate#galaxy"
+            let id (node: JsonElement) = node.GetProperty("@id").GetString()
+            let types (node: JsonElement) = node.GetProperty "@type" |> asList |> List.map _.GetString()
+
+            let entity graph key =
+                match graph |> List.filter (fun e -> id e = key) with
+                | [ node ] -> node
+                | matches -> failtestf "expected one entity '%s', found %d" key matches.Length
+
+            let withWorkflow fixture check =
+                withZip (item "MyWorkflow" (packFixture fixture)) (fun zip ->
+                    use document = JsonDocument.Parse(entryText zip "ro-crate-metadata.json")
+                    let graph = document.RootElement.GetProperty("@graph").EnumerateArray() |> Seq.toList
+                    let root = entity graph "./"
+                    let parts = root.GetProperty "hasPart" |> asList |> List.map id
+                    let files = fixture.ExtraFiles |> List.filter (fun (path, _) -> path.StartsWith "workflows/")
+                    let paths = files |> List.map fst |> List.sort
+                    let entries = zip.Entries |> Seq.map _.FullName |> Seq.filter (fun name -> name.StartsWith "workflows/")
+                    Expect.equal (entries |> Seq.sort |> Seq.toList) paths "workflow files exactly once"
+                    Expect.equal (List.sort parts) (paths |> List.map ((+) "./")) "workflow parts exactly once"
+
+                    for path, content in files do
+                        Expect.equal (entryText zip path) content $"original contents of {path}"
+
+                    let description = entity graph ("./" + cwl)
+                    Expect.equal
+                        (id (description.GetProperty "programmingLanguage"))
+                        "https://w3id.org/workflowhub/workflow-ro-crate#cwl"
+                        "CWL language"
+
+                    for property in [ "input"; "output"; "hasPart" ] do
+                        description.GetProperty property |> id |> entity graph |> ignore
+
+                    check graph (id (root.GetProperty "mainEntity")))
+
+            let checkGalaxy graph main =
+                Expect.equal main ("./" + ga) "Galaxy is main"
+                let workflow = entity graph main
+                Expect.containsAll (types workflow) [ "File"; "SoftwareSourceCode"; "ComputationalWorkflow" ] "GA types"
+                let subject = id (workflow.GetProperty "subjectOf")
+                Expect.equal subject ("./" + cwl) "CWL describes Galaxy"
+                Expect.contains (types (entity graph subject)) "HowTo" "CWL description type"
+                Expect.equal (id (workflow.GetProperty "programmingLanguage")) galaxyLanguage "Galaxy language"
+                let language = entity graph galaxyLanguage
+                Expect.equal (types language) [ "ComputerLanguage" ] "language type"
+                Expect.equal (language.GetProperty("name").GetString()) "Galaxy" "language name"
+
+                for property in [ "identifier"; "url" ] do
+                    Expect.equal (id (language.GetProperty property)) "https://galaxyproject.org/" property
+
+            testCase "Galaxy is main alongside executable CWL and its tool" <| fun () ->
+                let fixture = Fixtures.validArc ()
+                withWorkflow { fixture with ExtraFiles = (ga, galaxy) :: fixture.ExtraFiles } checkGalaxy
+
+            testCase "Galaxy is main alongside abstract CWL without a tool file" <| fun () ->
+                let abstractCwl = """cwlVersion: v1.2
+class: Workflow
+inputs:
+  input_file: File
+outputs:
+  result:
+    type: File
+    outputSource: step1/result
+steps:
+  step1:
+    run:
+      class: Operation
+      inputs:
+        input_file: File
+      outputs:
+        result: File
+    in:
+      input_file: input_file
+    out: [result]
+"""
+                let fixture = { Fixtures.validArc () with ExtraFiles = [ ga, galaxy; cwl, abstractCwl ] }
+                withWorkflow fixture checkGalaxy
+
+            testCase "without workflow.ga the original CWL remains main with its tool" <| fun () ->
+                withWorkflow (Fixtures.validArc ()) (fun graph main ->
+                    Expect.equal main ("./" + cwl) "CWL is main"
+                    entity graph ("./" + tool) |> ignore
+                    let ids = graph |> List.map id
+                    Expect.isFalse (List.contains ("./" + ga) ids) "no Galaxy workflow"
+                    Expect.isFalse (List.contains galaxyLanguage ids) "no Galaxy language")
+
             testCase "metadata parses and required entries exist" <| fun () ->
                 let result = packFixture (Fixtures.validArc ())
 

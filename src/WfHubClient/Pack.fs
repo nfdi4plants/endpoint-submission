@@ -5,6 +5,7 @@ open System.Collections.Generic
 open System.IO
 open System.IO.Compression
 open System.Text.Json
+open System.Text.Json.Nodes
 open ARCtrl
 
 module Pack =
@@ -300,6 +301,61 @@ module Pack =
           Description = description
           Status = status }
 
+    // Temporary: remove this helper and its call once ARCtrl exports Galaxy workflows.
+    let private promoteGalaxy (arc: ARC) identifier (crateJson: string) =
+        let path = $"workflows/{identifier}/workflow.ga"
+
+        if not (arc.FileSystem.Tree.ToFilePaths() |> Array.contains path) then
+            crateJson
+        else
+            let crate = JsonNode.Parse crateJson
+            let graph = crate["@graph"].AsArray()
+            let gaId = "./" + path
+            let languageId = "https://w3id.org/workflowhub/workflow-ro-crate#galaxy"
+            let id (node: JsonNode) = node["@id"].GetValue<string>()
+
+            let reference (key: string) =
+                let node = JsonObject()
+                node["@id"] <- JsonValue.Create key
+                node
+
+            let getOrAdd key =
+                match graph |> Seq.tryFind (fun node -> id node = key) with
+                | Some node -> node
+                | None ->
+                    let node = reference key
+                    graph.Add node
+                    node :> JsonNode
+
+            let root = graph |> Seq.find (fun node -> id node = "./")
+            let cwlId = id root["mainEntity"]
+            let cwl = graph |> Seq.find (fun node -> id node = cwlId)
+            cwl["@type"].AsArray().Add("HowTo")
+
+            let parts =
+                match root["hasPart"] with
+                | :? JsonArray as parts -> parts
+                | single ->
+                    let parts = JsonArray(single.DeepClone())
+                    root["hasPart"] <- parts
+                    parts
+
+            if not (parts |> Seq.exists (fun part -> id part = gaId)) then
+                parts.Add(reference gaId)
+
+            let ga = getOrAdd gaId
+            ga["@type"] <- JsonSerializer.SerializeToNode [| "File"; "SoftwareSourceCode"; "ComputationalWorkflow" |]
+            ga["subjectOf"] <- reference cwlId
+            ga["programmingLanguage"] <- reference languageId
+            root["mainEntity"] <- reference gaId
+
+            let language = getOrAdd languageId
+            language["@type"] <- JsonValue.Create "ComputerLanguage"
+            language["name"] <- JsonValue.Create "Galaxy"
+            language["identifier"] <- reference "https://galaxyproject.org/"
+            language["url"] <- reference "https://galaxyproject.org/"
+            crate.ToJsonString()
+
     /// Loads the ARC at `arcDirectory` and turns every workflow and run into a `PackedItem`:
     /// metadata checks first, then — only for items that pass — a crate write and zip assembly.
     let pack (arcDirectory: string) : PackResult =
@@ -349,7 +405,8 @@ module Pack =
                                 workflow,
                                 arc.FileSystem,
                                 crateLicense
-                            )))
+                            )
+                            |> promoteGalaxy arc workflow.Identifier))
                 |> List.ofSeq
 
             let runItems =
